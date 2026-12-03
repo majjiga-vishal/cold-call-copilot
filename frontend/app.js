@@ -1,7 +1,15 @@
-const API_BASE = "https://cold-call-copilot-api.onrender.com";
+const isLocalHost =
+  !window.location.hostname ||
+  window.location.hostname === "localhost" ||
+  window.location.hostname === "127.0.0.1";
+
+const API_BASE = isLocalHost
+  ? "http://127.0.0.1:5000"
+  : "https://cold-call-copilot-api.onrender.com";
 
 let currentCallId = null;
 let currentStageIndex = 0;
+let lastAiGuidance = "";
 
 const STAGES = [
   {
@@ -79,9 +87,11 @@ async function startCall() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ prospect_name: name, company_name: company })
     });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
     currentCallId = data.call_id;
     currentStageIndex = 0;
+    lastAiGuidance = "";
 
     document.getElementById("call-status-badge").innerText = "Active Call";
     document.getElementById("call-status-badge").className = "text-xs font-semibold px-3 py-1 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/30";
@@ -91,7 +101,7 @@ async function startCall() {
     addTimelineNote(`Started call with ${name} (${company})`);
     renderStages();
   } catch (err) {
-    alert("Could not connect to backend server. Make sure it is running on port 5000.");
+    alert(`Could not connect to backend server (${API_BASE}). Make sure the backend is running.`);
   }
 }
 
@@ -105,19 +115,22 @@ async function advanceStage() {
   const prospectReaction = document.getElementById("prospect-reaction-input").value;
 
   try {
-    await fetch(`${API_BASE}/api/calls/${currentCallId}/stage`, {
+    const res = await fetch(`${API_BASE}/api/calls/${currentCallId}/stage`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         stage_name: currentStage.name,
         prospect_reaction: prospectReaction,
-        caller_notes: `Completed stage ${currentStage.name}`
+        caller_notes: `Completed stage ${currentStage.name}`,
+        ai_guidance: lastAiGuidance
       })
     });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
 
-    addTimelineNote(`Completed: ${currentStage.name} ${prospectReaction ? `— "${prospectReaction}"` : ''}`);
+    addTimelineNote(`Completed: ${currentStage.name}${prospectReaction ? ` — "${prospectReaction}"` : ''}`);
     document.getElementById("prospect-reaction-input").value = "";
     document.getElementById("ai-response-box").classList.add("hidden");
+    lastAiGuidance = "";
 
     if (currentStageIndex < STAGES.length - 1) {
       currentStageIndex++;
@@ -127,6 +140,7 @@ async function advanceStage() {
     }
   } catch (err) {
     console.error(err);
+    alert("Failed to save stage progress. Check backend connection.");
   }
 }
 
@@ -150,8 +164,10 @@ async function requestAiCoach() {
         prospect_words: prospectWords
       })
     });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
-    aiBox.innerText = data.advice;
+    lastAiGuidance = data.advice || "";
+    aiBox.innerText = lastAiGuidance;
   } catch (err) {
     aiBox.innerText = "Could not fetch AI advice. Check backend console.";
   }
@@ -187,8 +203,16 @@ function addTimelineNote(text) {
   }
   const note = document.createElement("div");
   note.className = "p-2 bg-slate-900 border border-slate-800 rounded-lg text-slate-300";
-  const time = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-  note.innerHTML = `<span class="text-slate-500 font-mono text-[10px] block">${time}</span>${text}`;
+
+  const timeEl = document.createElement("span");
+  timeEl.className = "text-slate-500 font-mono text-[10px] block";
+  timeEl.textContent = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+
+  const bodyEl = document.createElement("span");
+  bodyEl.textContent = text;
+
+  note.appendChild(timeEl);
+  note.appendChild(bodyEl);
   timeline.prepend(note);
 }
 
@@ -198,6 +222,13 @@ function saveQuickNote() {
   addTimelineNote(`Note: ${box.value}`);
   box.value = "";
 }
+
+document.getElementById("prospect-reaction-input")?.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") {
+    e.preventDefault();
+    requestAiCoach();
+  }
+});
 
 // Initial render
 renderStages();
