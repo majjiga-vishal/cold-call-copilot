@@ -52,13 +52,18 @@ function renderStages() {
     const isActive = idx === currentStageIndex;
     const isPast = idx < currentStageIndex;
 
-    const el = document.createElement("div");
-    el.className = `p-3 rounded-lg border transition ${
+    const el = document.createElement("button");
+    el.type = "button";
+    el.onclick = () => {
+      currentStageIndex = idx;
+      renderStages();
+    };
+    el.className = `w-full text-left p-3 rounded-lg border transition ${
       isActive 
         ? "bg-indigo-950/60 border-indigo-500/80 text-white shadow-sm"
         : isPast 
           ? "bg-slate-900/40 border-slate-800 text-slate-500 line-through" 
-          : "bg-slate-900/20 border-slate-800/40 text-slate-400"
+          : "bg-slate-900/20 border-slate-800/40 text-slate-400 hover:border-slate-700"
     }`;
     el.innerHTML = `
       <div class="flex items-center justify-between text-xs font-medium">
@@ -176,14 +181,16 @@ async function requestAiCoach() {
 async function endCurrentCall() {
   if (!currentCallId) return;
 
-  const outcome = prompt("Select call outcome:\n1. Meeting Booked\n2. Follow-Up Requested\n3. Not Interested", "Meeting Booked");
+  const outcomeSelect = document.getElementById("call-outcome");
+  const outcome = outcomeSelect ? outcomeSelect.value : "Completed";
 
   try {
-    await fetch(`${API_BASE}/api/calls/${currentCallId}/end`, {
+    const res = await fetch(`${API_BASE}/api/calls/${currentCallId}/end`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ outcome: outcome || "Completed", notes: "Call wrapped up." })
     });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
 
     addTimelineNote(`Call Ended — Outcome: ${outcome || 'Completed'}`);
     document.getElementById("call-status-badge").innerText = "Call Completed";
@@ -191,8 +198,54 @@ async function endCurrentCall() {
     document.getElementById("btn-start-call").disabled = false;
     document.getElementById("btn-start-call").innerText = "📞 Start New Call";
     currentCallId = null;
+    loadRecentCalls();
   } catch (err) {
     console.error(err);
+    alert("Could not wrap up call. Check backend connection.");
+  }
+}
+
+function useQuickObjection(text) {
+  const input = document.getElementById("prospect-reaction-input");
+  if (!input) return;
+  input.value = text;
+  requestAiCoach();
+}
+
+async function loadRecentCalls() {
+  const listEl = document.getElementById("recent-calls-list");
+  if (!listEl) return;
+
+  try {
+    const res = await fetch(`${API_BASE}/api/calls`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    const calls = data.calls || [];
+
+    if (!calls.length) {
+      listEl.innerHTML = '<p class="text-slate-500">No calls logged yet.</p>';
+      return;
+    }
+
+    listEl.innerHTML = "";
+    calls.slice(0, 5).forEach((call) => {
+      const row = document.createElement("div");
+      row.className = "flex items-center justify-between bg-slate-900/70 border border-slate-800/80 rounded-md px-2.5 py-1.5";
+
+      const left = document.createElement("span");
+      left.className = "truncate text-slate-200 font-medium";
+      left.textContent = `${call.prospect_name}${call.company_name ? ` (${call.company_name})` : ""}`;
+
+      const badge = document.createElement("span");
+      badge.className = "ml-2 shrink-0 text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-300";
+      badge.textContent = call.outcome || call.current_stage;
+
+      row.appendChild(left);
+      row.appendChild(badge);
+      listEl.appendChild(row);
+    });
+  } catch (err) {
+    listEl.innerHTML = '<p class="text-slate-500">Start backend to load call history.</p>';
   }
 }
 
@@ -232,3 +285,4 @@ document.getElementById("prospect-reaction-input")?.addEventListener("keydown", 
 
 // Initial render
 renderStages();
+loadRecentCalls();
